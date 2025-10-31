@@ -1,0 +1,39 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_30-64a25c5ef3fcda31f986bb4e7b6fb042e214dc59",
+  "solcVersion": "0.8.30",
+  "solcLongVersion": "0.8.30+commit.73712a01",
+  "userSourceNameMap": {
+    "contracts/LiskGarden.sol": "project/contracts/LiskGarden.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "prague",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode",
+            "evm.deployedBytecode",
+            "evm.methodIdentifiers",
+            "metadata"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/LiskGarden.sol": {
+        "content": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.30;\n\ncontract LiskGarden {\n    // 1. Data Types\n    enum GrowthStage {\n        SEED,\n        SPROUT,\n        GROWING,\n        BLOOMING\n    }\n\n    struct Plant {\n        address owner;\n        GrowthStage stage;\n        uint256 plantedDate;\n        uint256 lastWatered;\n        uint8 waterLevel;\n        bool exist;\n        bool isDead;\n    }\n\n    // 2. State\n    mapping(uint256 => Plant) plants;\n    mapping(address => uint256[]) userPlants;\n    uint256 plantCounter;\n    address owner;\n\n    // 3. Constants\n    uint256 public constant PLANT_PRICE = 0.001 ether;\n    uint256 public constant HARVEST_REWARD = 0.003 ether;\n    uint256 public constant STAGE_DURATION = 1 minutes;\n    uint256 public constant WATER_DEPLETION_TIME = 30 seconds;\n    uint256 public constant WATER_DEPLETION_RATE = 2;\n\n    // 4. Events\n    event PlantSeeded(address indexed owner, uint256 indexed plantId);\n    event PlantWatered(uint256 indexed plantId, uint8 newWaterLevel);\n    event PlantHarvested(\n        uint256 indexed plantId,\n        address indexed owner,\n        uint256 reward\n    );\n    event StageAdvanced(uint256 indexed plantId, GrowthStage newStage);\n    event PlantDied(uint256 indexed plantId);\n\n    // + Modifier\n    modifier onlyPlantOwner(uint256 _plantId) {\n        require(plants[_plantId].owner == msg.sender, \"Bukan owner\");\n        _;\n    }\n\n    // 5. Constructor\n    constructor() {\n        owner = msg.sender;\n    }\n\n    // 6. Main Functions (6 functions)\n    // [1]\n    function plantSeed() external payable returns (uint256) {\n        require(msg.value >= PLANT_PRICE, \"Saldo tidak mencukupi\");\n\n        plantCounter += 1;\n        uint256 newPlantId = plantCounter; // Gunakan variabel lokal untuk Plant ID baru\n\n        plants[newPlantId] = Plant({\n            owner: msg.sender,\n            stage: GrowthStage.SEED,\n            plantedDate: block.timestamp,\n            lastWatered: block.timestamp,\n            waterLevel: 100,\n            exist: true,\n            isDead: false\n        });\n\n        userPlants[msg.sender].push(newPlantId);\n\n        emit PlantSeeded(msg.sender, newPlantId);\n\n        return newPlantId; // Mengembalikan ID baru\n    }\n\n    // [2]\n    function calculateWaterLevel(uint256 _plantId) public view returns (uint8) {\n        Plant storage plant = plants[_plantId];\n\n        if (!plant.exist || plant.isDead) {\n            return 0;\n        }\n\n        uint256 timeSinceWatered = block.timestamp - plant.lastWatered;\n        uint256 depletionIntervals = timeSinceWatered / WATER_DEPLETION_TIME;\n        uint256 waterLost = depletionIntervals * WATER_DEPLETION_RATE;\n\n        if (waterLost >= plant.waterLevel) {\n            return 0;\n        }\n\n        return plant.waterLevel - uint8(waterLost);\n    }\n\n    // [3]\n    function updateWaterLevel(uint256 _plantId) internal {\n        Plant storage plant = plants[_plantId];\n\n        uint256 timeSinceWatered = block.timestamp - plant.lastWatered;\n        uint256 depletionIntervals = timeSinceWatered / WATER_DEPLETION_TIME;\n\n        if (depletionIntervals > 0) {\n            uint8 currentWater = calculateWaterLevel(_plantId);\n\n            plant.waterLevel = currentWater;\n            plant.lastWatered =\n                plant.lastWatered +\n                (depletionIntervals * WATER_DEPLETION_TIME);\n\n            if (currentWater == 0 && !plant.isDead) {\n                plant.isDead = true;\n                emit PlantDied(_plantId);\n            }\n        }\n    }\n\n    // [4]\n    function waterPlant(uint256 _plantId) external onlyPlantOwner(_plantId) {\n        Plant storage plant = plants[_plantId];\n\n        require(plant.exist, \"Tidak ada plant\");\n        require(!plant.isDead, \"Plant sudah mati\");\n\n        plant.waterLevel = 100;\n        plant.lastWatered = block.timestamp;\n\n        emit PlantWatered(_plantId, plant.waterLevel);\n\n        updatePlantStage(_plantId);\n    }\n\n    // [5]\n    function updatePlantStage(uint256 _plantId) public {\n        Plant storage plant = plants[_plantId];\n\n        require(plant.exist, \"Tidak ada plant\");\n\n        updateWaterLevel(_plantId);\n\n        if (plant.isDead) {\n            return;\n        }\n\n        GrowthStage oldStage = plant.stage;\n\n        if (plant.stage != GrowthStage.BLOOMING) {\n            uint256 timeSincePlanted = block.timestamp - plant.plantedDate;\n\n            // SEED -> SPROUT (1 * STAGE_DURATION)\n            if (\n                plant.stage == GrowthStage.SEED &&\n                timeSincePlanted >= STAGE_DURATION\n            ) {\n                plant.stage = GrowthStage.SPROUT;\n            }\n            // SPROUT -> GROWING (2 * STAGE_DURATION)\n            else if (\n                plant.stage == GrowthStage.SPROUT &&\n                timeSincePlanted >= (STAGE_DURATION * 2)\n            ) {\n                plant.stage = GrowthStage.GROWING;\n            }\n            // GROWING -> BLOOMING (3 * STAGE_DURATION)\n            else if (\n                plant.stage == GrowthStage.GROWING &&\n                timeSincePlanted >= (STAGE_DURATION * 3)\n            ) {\n                plant.stage = GrowthStage.BLOOMING;\n            }\n        }\n\n        if (plant.stage != oldStage) {\n            emit StageAdvanced(_plantId, plant.stage);\n        }\n    }\n\n    // [6]\n    function harvestPlant(uint256 _plantId) external onlyPlantOwner(_plantId) {\n        Plant storage plant = plants[_plantId];\n\n        require(plant.exist, \"Tidak ada plant\");\n        require(!plant.isDead, \"Plant sudah mati\");\n\n        updatePlantStage(_plantId);\n        require(plant.stage == GrowthStage.BLOOMING, \"Belum BLOOMING\");\n\n        plant.exist = false;\n\n        emit PlantHarvested(_plantId, plant.owner, HARVEST_REWARD);\n\n        (bool success, ) = msg.sender.call{value: HARVEST_REWARD}(\"\");\n        require(success, \"Transfer reward gagal.\");\n    }\n\n    // 7. Helper Functions (3 functions)\n    // [1]\n    function getPlant(uint256 _plantId) external view returns (Plant memory) {\n        Plant memory plant = plants[_plantId];\n\n        require(plants[_plantId].exist, \"Tidak ada plant\");\n        plant.waterLevel = calculateWaterLevel(_plantId);\n\n        return plant;\n    }\n\n    // [2]\n    function getUserPlants(\n        address user\n    ) external view returns (uint256[] memory) {\n        return userPlants[user];\n    }\n\n    // [3]\n    function withdraw() external {\n        require(msg.sender == owner, \"Bukan Owner\");\n        (bool success, ) = msg.sender.call{value: address(this).balance}(\"\");\n        require(success, \"Withdraw tidak berhasil\");\n    }\n\n    // 8. Receive ETH\n    receive() external payable {}\n}\n"
+      }
+    }
+  }
+}
